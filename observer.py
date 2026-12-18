@@ -70,10 +70,16 @@ def opencode(c,start):
  try:
   since=int(get(c,'opentime',int(start*1000)))
   now=int(time.time()*1000)
-  for pid,sid,cwd,data in a.execute("""select p.id,p.session_id,s.directory,p.data from part p join session s on s.id=p.session_id join message m on m.id=p.message_id where p.time_updated>=? and json_extract(p.data,'$.type')='text' and json_extract(m.data,'$.role')='assistant' and s.parent_id is null""",(since,)):
-   x=json.loads(data)
-   if (x.get('time') or {}).get('end') and not x.get('ignored') and not x.get('synthetic'):
-    enqueue('OpenCode',sid,cwd,'回复',x.get('text',''),pid)
+  tables={r[0] for r in a.execute("select name from sqlite_master where type='table'")}
+  if {'session_v2','session_message','session_part'}<=tables:
+   for sid,cwd,data,key in a.execute("""select sp.session_id,s.directory,sp.data,sp.message_id||':'||sp.ordinal from session_part sp join session_v2 s on s.id=sp.session_id join session_message sm on sm.id=sp.message_id where sp.time_updated>=? and sp.type='text' and sm.type='assistant' and s.parent_id is null and json_extract(sm.data,'$.time.completed') is not null and coalesce(json_extract(sm.data,'$.finish'),'')!='tool-calls' order by sp.time_updated""",(since,)):
+    x=json.loads(data);text=x.get('text','')
+    if isinstance(text,str) and text.strip():enqueue('OpenCode',sid,cwd,'回复',text,key)
+  if {'part','message','session'}<=tables:
+   for pid,sid,cwd,data in a.execute("""select p.id,p.session_id,s.directory,p.data from part p join session s on s.id=p.session_id join message m on m.id=p.message_id where p.time_updated>=? and json_extract(p.data,'$.type')='text' and json_extract(m.data,'$.role')='assistant' and s.parent_id is null""",(since,)):
+    x=json.loads(data)
+    if (x.get('time') or {}).get('end') and not x.get('ignored') and not x.get('synthetic'):
+     enqueue('OpenCode',sid,cwd,'回复',x.get('text',''),pid)
   put(c,'opentime',max(since,now-5000))
  finally:a.close()
 def refresh():
